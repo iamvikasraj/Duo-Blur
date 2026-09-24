@@ -19,6 +19,8 @@ struct iPadDuoView: View {
     /// Called when the Mail app icon is tapped, so the shell can open Mail over
     /// the home screen. Defaults to a no-op for standalone previews.
     var onOpenMail: () -> Void = {}
+    /// Called when the Notes app icon is tapped.
+    var onOpenNotes: () -> Void = {}
     /// Called when the Primary/Secondary ("Arrange") icon is tapped.
     var onOpenArrange: () -> Void = {}
 
@@ -77,9 +79,10 @@ struct iPadDuoView: View {
                 .allowsHitTesting(false)   // visuals don't capture touches
 
                 // The one interactive layer: transparent hit targets over the
-                // app icons that open something — Mail (row 1, col 0) and Arrange
-                // (row 2, col 2).
+                // app icons that open something — Mail (row 1, col 0), Notes (row 1,
+                // col 1) and Arrange (row 2, col 2).
                 launchTarget("Mail", col: 0, row: 1, scale: scale, in: geo.size, action: onOpenMail)
+                launchTarget("Notes", col: 1, row: 1, scale: scale, in: geo.size, action: onOpenNotes)
                 launchTarget(ArrangeAppIcon.label, col: 2, row: 2, scale: scale, in: geo.size,
                              action: onOpenArrange)
             }

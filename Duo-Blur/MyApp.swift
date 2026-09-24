@@ -11,11 +11,12 @@ import SwiftUI
 /// The apps the home screen opens, and where each icon sits on the home grid
 /// (design coordinates), so every launch zooms out of its own icon.
 enum DuoApp {
-    case mail, arrange
+    case mail, notes, arrange
 
     var iconCenter: CGPoint {
         switch self {
         case .mail:    CGPoint(x: 627.5, y: 467.5)   // row 1, col 0
+        case .notes:   CGPoint(x: 737.5, y: 467.5)   // row 1, col 1
         case .arrange: CGPoint(x: 848.5, y: 588.5)   // row 2, col 2
         }
     }
@@ -48,7 +49,8 @@ struct DuoRootView: View {
 
             ZStack {
                 // Home — recedes behind the opening app (dim + blur + scale back).
-                iPadDuoView(onOpenMail: { open(.mail) }, onOpenArrange: { open(.arrange) })
+                iPadDuoView(onOpenMail: { open(.mail) }, onOpenNotes: { open(.notes) },
+                            onOpenArrange: { open(.arrange) })
                     .scaleEffect(1 - 0.05 * appProgress)
                     .blur(radius: 4 * appProgress)
                     .overlay(Color.black.opacity(0.22 * appProgress).ignoresSafeArea())
@@ -73,6 +75,7 @@ struct DuoRootView: View {
     @ViewBuilder private func appView(_ app: DuoApp) -> some View {
         switch app {
         case .mail:    MailDuoView(onClose: close)
+        case .notes:   NotesDuoView(onClose: close)
         case .arrange: ArrangementDuoView(onClose: close)
         }
     }
