@@ -16,6 +16,12 @@ import UIKit
 /// a Liquid Glass sidebar, and a wallpaper. The icon and wallpaper artwork are
 /// placeholders standing in for the real thing — swap in your own assets.
 struct iPadDuoView: View {
+    /// Called when the Mail app icon is tapped, so the shell can open Mail over
+    /// the home screen. Defaults to a no-op for standalone previews.
+    var onOpenMail: () -> Void = {}
+    /// Called when the Primary/Secondary ("Arrange") icon is tapped.
+    var onOpenArrange: () -> Void = {}
+
     private let design = CGSize(width: 1194, height: 834)
 
     // Grid geometry measured from the Figma render.
@@ -27,17 +33,17 @@ struct iPadDuoView: View {
     private let grid: [[(String, String)]] = [
         [("FaceTime", "62DE76"), ("Calendar", "C5C0B9"), ("App Store", "0088E5"), ("Camera", "D2CDCE")],
         [("Mail", "009DE7"),     ("Notes", "EACD2B"),    ("Clock", "EEECED"),     ("Maps", "00D458")],
-        [("News", "F90058"),     ("Tv", "2C2E35"),       ("Games", "FC263B"),     ("Photos", "EFEEEC")],
+        [("News", "F90058"),     ("Tv", "2C2E35"),       (ArrangeAppIcon.label, "302E68"), ("Photos", "EFEEEC")],
         [("Health", "FC0068"),   ("Wallet", "292A30"),   ("Siri", "91898A"),      ("Settings", "A29DA1")]
     ]
 
     /// Grid label → its art in the namespaced "Medium-icons" catalog group
-    /// (the exported asset names are cased inconsistently). Labels with no entry
-    /// — currently News — fall back to the sampled tile colour.
+    /// (the exported asset names are cased inconsistently). "Arrange" is drawn in
+    /// code (`ArrangeAppIcon`); a label with no art falls back to its tile colour.
     private let mediumIcon: [String: String] = [
         "FaceTime": "Facetime", "Calendar": "Calendar", "App Store": "App Store", "Camera": "Camera",
         "Mail": "Mail",         "Notes": "Notes",       "Clock": "Clock",         "Maps": "maps",
-        "Tv": "tv",             "Games": "games",       "Photos": "photos",
+        "News": "News",         "Tv": "tv",                                       "Photos": "photos",
         "Health": "health",     "Wallet": "wallet",     "Siri": "siri",           "Settings": "settings"
     ]
 
@@ -69,6 +75,13 @@ struct iPadDuoView: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
                 .allowsHitTesting(false)   // visuals don't capture touches
+
+                // The one interactive layer: transparent hit targets over the
+                // app icons that open something — Mail (row 1, col 0) and Arrange
+                // (row 2, col 2).
+                launchTarget("Mail", col: 0, row: 1, scale: scale, in: geo.size, action: onOpenMail)
+                launchTarget(ArrangeAppIcon.label, col: 2, row: 2, scale: scale, in: geo.size,
+                             action: onOpenArrange)
             }
         }
         .background(.black)
@@ -89,10 +102,6 @@ struct iPadDuoView: View {
     /// (open, sharp) … 1 (fully folded).
     private func foldedCanvas(fold: Double) -> some View {
         let f = min(max(fold, 0), maxFold)   // cap the fold so it maxes at the 85% look and holds
-        let bite = pow(f, 0.4)
-        let front = CGFloat(min(f / max(sweepAt, 0.05), 1) * 0.5)   // 0.5 → frost sweeps the full half-width (edge → crease)
-        let radius = CGFloat(maxBlur * bite)
-        let dark = CGFloat(darkStrength * bite)
         let slide = CGFloat(gridSlide) * CGFloat(f)   // the icon grid nudges right with the fold
         let angle = leftFoldAngle * f                 // the left panel's half-fold
         return ZStack(alignment: .topLeading) {
@@ -113,26 +122,9 @@ struct iPadDuoView: View {
             }
             .frame(width: design.width, height: design.height)
 
-            // Screen-surface frost over the folded (left) panel — clipped to the
-            // left half so the right (flat) panel is never under the effect
-            // layer. Omitted at rest. `front` is a full-width fraction, so it
-            // doubles to the half-width view's space.
-            if radius > 0.5 {
-                VariableBlur(maxBlurRadius: radius, front: min(front * 2, 1))
-                    .frame(width: design.width / 2, height: design.height)
-                    .allowsHitTesting(false)
-            }
-
-            // Dark scrim over the frosted band, heaviest at the outer (left) edge.
-            LinearGradient(
-                stops: [
-                    .init(color: .black.opacity(dark), location: 0),
-                    .init(color: .black.opacity(dark * 0.55), location: front * 0.55),
-                    .init(color: .clear, location: max(front, 0.001))
-                ],
-                startPoint: .leading, endPoint: .trailing
-            )
-            .allowsHitTesting(false)
+            // Screen-surface frost + scrim over the folded (left) panel.
+            FoldFrost(fold: f, size: design, maxBlur: maxBlur,
+                      darkStrength: darkStrength, sweepAt: sweepAt)
         }
         .frame(width: design.width, height: design.height, alignment: .topLeading)
     }
@@ -169,6 +161,15 @@ struct iPadDuoView: View {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first?.effectiveGeometry.interfaceOrientation ?? .landscapeRight
+    }
+
+    /// Maps a point in the 1194×834 design canvas to a screen point, matching the
+    /// cover-scale + centering the visuals use — so an overlay lands exactly over
+    /// its icon regardless of display size.
+    private func screenPoint(x: CGFloat, y: CGFloat, scale: CGFloat, in size: CGSize) -> CGPoint {
+        let originX = (size.width - design.width * scale) / 2
+        let originY = (size.height - design.height * scale) / 2
+        return CGPoint(x: originX + x * scale, y: originY + y * scale)
     }
 
     /// The home screen. `gridShiftX` nudges the RIGHT-hand group — the Weather
@@ -240,14 +241,32 @@ struct iPadDuoView: View {
             .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
     }
 
+    /// A hit target over an app icon, positioned in design space and scaled to match
+    /// the canvas. It's a bit larger than the tile so it stays over the icon as the
+    /// grid nudges right with the fold.
+    private func launchTarget(_ label: String, col: Int, row: Int, scale: CGFloat, in size: CGSize,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Color.clear
+                .frame(width: 104 * scale, height: 104 * scale)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .position(screenPoint(x: colX[col] + icon / 2, y: rowY[row] + icon / 2,
+                              scale: scale, in: size))
+        .accessibilityLabel(label)
+    }
+
     private func appTile(_ label: String, hex: String, x: CGFloat, y: CGFloat) -> some View {
         // Icon art from the namespaced "Medium-icons" group (see `mediumIcon` for
-        // the label → asset map). A label without art yet (currently News) falls
-        // back to the sampled tile colour.
+        // the label → asset map). A label without art falls back to the sampled
+        // tile colour.
         let center = CGPoint(x: x + icon / 2, y: y + icon / 2)
         let asset = mediumIcon[label].map { "Medium-icons/\($0)" }
         return Group {
-            if let asset, UIImage(named: asset) != nil {
+            if label == ArrangeAppIcon.label {
+                ArrangeAppIcon(size: icon).position(center)
+            } else if let asset, UIImage(named: asset) != nil {
                 maskedIcon(asset, size: icon).position(center)
             } else {
                 RoundedRectangle(cornerRadius: icon * 0.2237, style: .continuous)
@@ -280,23 +299,9 @@ struct iPadDuoView: View {
     // MARK: Chrome (status glyph + search circle)
 
     private var statusGlyph: some View {
-        VStack(spacing: 2) {
-            // Live clock — refreshes each second and follows the device's
-            // 12/24-hour setting, with AM/PM omitted to match the status-bar
-            // style the "9:41" mockup used.
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(context.date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute(.twoDigits))
-                    .font(.system(size: 20, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-            }
-            Image("wifi-glyph")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 44, height: 44)
-        }
-        .shadow(color: .black.opacity(0.2), radius: 2)
-        .position(x: 1137, y: 86)
+        // The reserved-region live clock, shared with Mail (and anywhere else) via
+        // `DuoStatusBar` so the status bar is one consistent element across screens.
+        DuoStatusBar().position(x: 1137, y: 86)
     }
 
     private var searchButton: some View {
@@ -318,6 +323,53 @@ private struct Wallpaper: View {
             .resizable()
             .aspectRatio(contentMode: .fill)
             .clipped()
+    }
+}
+
+// MARK: - Fold frost
+
+/// The fold, told on the screen surface: a variable blur + dark scrim over one
+/// half of the screen, heaviest at that half's outer edge and sweeping toward the
+/// centre crease as `fold` grows (0 = sharp … 1). Shared by the home and Mail so
+/// every fold frosts the same way. `edge` picks the folding half.
+struct FoldFrost: View {
+    var fold: Double
+    var edge: HorizontalEdge = .leading
+    var size: CGSize
+    var maxBlur: Double = 90        // variable-blur radius (pt) at full fold
+    var darkStrength: Double = 0.60 // scrim opacity at the outer edge
+    var sweepAt: Double = 0.5       // fold fraction at which the front reaches the crease (~45°)
+
+    var body: some View {
+        let f = max(fold, 0)
+        let bite = pow(f, 0.4)   // front-loaded attack
+        let front = CGFloat(min(f / max(sweepAt, 0.05), 1) * 0.5)   // 0.5 = the full half-width
+        let radius = CGFloat(maxBlur * bite)
+        let dark = darkStrength * bite
+        let fromRight = edge == .trailing
+        ZStack(alignment: fromRight ? .topTrailing : .topLeading) {
+            // Clipped to its half so the flat half is never under the effect layer.
+            // Omitted at rest. `front` is a full-width fraction, so it doubles to
+            // the half-width view's space.
+            if radius > 0.5 {
+                VariableBlur(maxBlurRadius: radius, front: min(front * 2, 1), fromRight: fromRight)
+                    .frame(width: size.width / 2, height: size.height)
+            }
+
+            // Dark scrim over the frosted band, heaviest at the outer edge.
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(dark), location: 0),
+                    .init(color: .black.opacity(dark * 0.55), location: front * 0.55),
+                    .init(color: .clear, location: max(front, 0.001))
+                ],
+                startPoint: fromRight ? .trailing : .leading,
+                endPoint: fromRight ? .leading : .trailing
+            )
+        }
+        .frame(width: size.width, height: size.height,
+               alignment: fromRight ? .topTrailing : .topLeading)
+        .allowsHitTesting(false)
     }
 }
 
